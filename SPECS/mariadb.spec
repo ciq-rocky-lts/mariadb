@@ -141,8 +141,10 @@ ExcludeArch: %{ix86}
 %global pidfiledir %{_rundir}/%{mysqld_pid_dir}
 # Defining where database data live
 %global dbdatadir %{_localstatedir}/lib/mysql
-# Home directory of mysql user should be same for all packages that create it
-%global mysqluserhome /var/lib/mysql
+# Home directory of the mysql service account. Must not be the datadir: a DB
+# user with FILE privilege could plant dot-files there that get executed when
+# an admin opens a login shell as mysql (CVE-2026-107814).
+%global mysqluserhome /nonexistent
 
 
 
@@ -158,7 +160,7 @@ ExcludeArch: %{ix86}
 
 Name:             mariadb
 Version:          10.5.29
-Release:          2%{?with_debug:.debug}.2%{?dist}
+Release:          2%{?with_debug:.debug}.3%{?dist}
 Epoch:            3
 
 Summary:          A very fast and robust SQL database server
@@ -238,6 +240,17 @@ Patch16: mariadb-10.5.29-CVE-2026-97380.patch
 Patch17: mariadb-10.5.29-CVE-2025-13699.patch
 # CVE-2026-107823
 Patch19: mariadb-10.5.29-CVE-2026-107823.patch
+# CVE-2026-85746 - adapted from github.com: https://github.com/MariaDB/server/commit/5c04ca5524385356ff7cf84974a7d491974c1f85.patch (context lines adapted to the target tree)
+Patch20: mariadb-10.5.29-CVE-2026-85746.patch
+# CVE-2026-86047 - adapted from github.com: https://github.com/MariaDB/server/commit/5acb43522863c9bd6b91f354104ea247bf513e9a.patch (relative to the source it adds 31 changed lines)
+Patch21: mariadb-10.5.29-CVE-2026-86047.patch
+# CVE-2026-92262 - adapted from github.com: https://github.com/MariaDB/server/commit/f277eefa424850a8cba5c2371406047f6395e8bb.patch (relative to the source it adds `+ error_if_mysql50_prefix(new_alias.str, ER_WRONG_TABLE_NAME))` in place of the source's `+ error_if_mysql50_prefix(new_alias->str, ER_WRONG_TABLE_NAME))`)
+Patch22: mariadb-10.5.29-CVE-2026-92262.patch
+# CVE-2026-107814 - adapted from github.com: https://github.com/MariaDB/server/commit/d842d6e994a8b0d67c280bf785a11357d6b316a2.patch
+# The source's only hunk fixes support-files/rpm/server-prein.sh, a CPack scriptlet this spec
+# never installs, so the same fix is re-anchored downstream: a second hunk moves the home field
+# in support-files/sysusers.conf.in off the datadir, and %pre server's useradd/usermod carry it.
+Patch23: mariadb-10.5.29-CVE-2026-107814.patch
 
 BuildRequires:    make
 BuildRequires:    cmake gcc-c++
@@ -768,6 +781,10 @@ rm -r storage/rocksdb/
 %patch16 -p1
 %patch17 -p1
 %patch19 -p1
+%patch20 -p1
+%patch21 -p1
+%patch22 -p1
+%patch23 -p1
 # The test in Patch 10 has been recently updated by upstream
 # and the test was disabled in the testuite run
 #   main.ssl_cipher     [ disabled ]  MDEV-17184 - Failures with OpenSSL 1.1.1
@@ -1294,6 +1311,24 @@ rm %{buildroot}%{_mandir}/man1/aria_s3_copy.1*
 /usr/sbin/groupadd -g 27 -o -r mysql >/dev/null 2>&1 || :
 /usr/sbin/useradd -M -N -g mysql -o -r -d %{mysqluserhome} -s /sbin/nologin \
   -c "MySQL Server" -u 27 mysql >/dev/null 2>&1 || :
+# Migrate existing installs whose mysql account home is still the datadir
+# (CVE-2026-107814). While mysqld runs as mysql, usermod -d refuses the change
+# (exit 8, "user mysql is currently used by process ..."), and the service
+# keeps running through the whole upgrade: the only stop/start window is
+# systemd's own restart in the postun scriptlet, so the move cannot be
+# finished inside the transaction. Keep the upgrade available, but never
+# swallow the failure: warn that the account is NOT remediated yet and say
+# how to finish it.
+if ! err=$(/usr/sbin/usermod -d %{mysqluserhome} mysql 2>&1); then
+  echo "WARNING: CVE-2026-107814 remediation is NOT complete on this system." >&2
+  echo "The mysql service account home directory could not be moved off the MariaDB" >&2
+  echo "data directory, usually because mysqld is still running as that account (${err:+$err})." >&2
+  echo "Finish the fix manually while MariaDB is stopped:" >&2
+  echo "  systemctl stop mariadb.service" >&2
+  echo "  usermod -d %{mysqluserhome} mysql" >&2
+  echo "  systemctl start mariadb.service" >&2
+  echo "The upgrade itself continues and is not affected." >&2
+fi
 
 %if %{with galera}
 %post server-galera
@@ -1672,6 +1707,12 @@ fi
 %endif
 
 %changelog
+* Fri Dec 11 2026 pmp <packager@ciq.com> - 3:10.5.29-2.3
+- Fix CVE-2026-85746
+- Fix CVE-2026-86047
+- Fix CVE-2026-92262
+- Fix CVE-2026-107814
+
 * Wed Nov 25 2026 pmp <packager@ciq.com> - 3:10.5.29-2.2
 - Fix CVE-2026-97380
 - Fix CVE-2025-13699
