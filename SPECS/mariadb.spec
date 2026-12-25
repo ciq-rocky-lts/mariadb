@@ -139,7 +139,7 @@
 # Defining where database data live
 %global dbdatadir %{_localstatedir}/lib/mysql
 # Home directory of mysql user should be same for all packages that create it
-%global mysqluserhome /var/lib/mysql
+%global mysqluserhome /nonexistent
 
 
 
@@ -155,7 +155,7 @@
 
 Name:             mariadb
 Version:          10.5.22
-Release:          1%{?with_debug:.debug}.1%{?dist}
+Release:          1%{?with_debug:.debug}.2%{?dist}
 Epoch:            3
 
 Summary:          A very fast and robust SQL database server
@@ -221,6 +221,18 @@ Patch9:           %{pkgnamepatch}-ownsetup.patch
 Patch10:          %{pkgnamepatch}-ssl-cipher-tests.patch
 # CVE-2025-13699 - verbatim from Rocky Linux: https://git.rockylinux.org/staging/rpms/mariadb/-/raw/r8-stream-10.3/SOURCES/CVE-2025-13699.patch
 Patch11: mariadb-10.5.22-CVE-2025-13699.patch
+# CVE-2026-107823 - adapted from github.com: https://github.com/MariaDB/server/commit/8a642bc8103aadc6b2087d781ba8e1595616a2c4.patch (context lines adapted to the target tree)
+Patch12: mariadb-10.5.22-CVE-2026-107823.patch
+# CVE-2026-86047 - adapted from github.com: https://github.com/MariaDB/server/commit/2b28d1c424104429eeed43115ee6d8a803671d52.patch (relative to the source it omits 28 changed lines)
+Patch13: mariadb-10.5.22-CVE-2026-86047.patch
+# CVE-2026-97380 - adapted from github.com: https://github.com/MariaDB/server/commit/dbd60d0ad8daa2d01050346aa50b7b102490e456.patch (relative to the source it adds `+# End of 10.5 tests` in place of the source's `+# End of 10.6 tests`)
+Patch14: mariadb-10.5.22-CVE-2026-97380.patch
+# CVE-2026-85746 - adapted from github.com: https://github.com/MariaDB/server/commit/5c04ca5524385356ff7cf84974a7d491974c1f85.patch (context lines adapted to the target tree)
+Patch15: mariadb-10.5.22-CVE-2026-85746.patch
+# CVE-2026-107814 - adapted from github.com: https://github.com/MariaDB/server/commit/d842d6e994a8b0d67c280bf785a11357d6b316a2.patch (relative to the source it omits `-useradd -M -r --home %{mysqldatadir} --shell /sbin/nologin --comment "MariaDB server" --gid %{mysqld_group} %{mysqld_user} 2> /dev/null || true`; `+useradd -M -r --home /nonexistent --shell /sbin/nologin --comment "MariaDB server" --gid %{mysqld_group} %{mysqld_user} 2> /dev/null || true`)
+Patch16: mariadb-10.5.22-CVE-2026-107814.patch
+# CVE-2026-92262 - adapted from github.com: https://github.com/MariaDB/server/commit/f277eefa424850a8cba5c2371406047f6395e8bb.patch (relative to the source it adds `+ error_if_mysql50_prefix(new_alias.str, ER_WRONG_TABLE_NAME))` in place of the source's `+ error_if_mysql50_prefix(new_alias->str, ER_WRONG_TABLE_NAME))`)
+Patch17: mariadb-10.5.22-CVE-2026-92262.patch
 
 BuildRequires:    make
 BuildRequires:    cmake gcc-c++
@@ -464,6 +476,7 @@ Requires:         psmisc
 
 Requires:         coreutils
 Requires(pre):    /usr/sbin/useradd
+Requires(pre):    /usr/sbin/usermod
 # We require this to be present for %%{_tmpfilesdir}
 Requires:         systemd
 # Make sure it's there when scriptlets run, too
@@ -747,6 +760,12 @@ rm -r storage/rocksdb/
 %patch7 -p1
 %patch9 -p1
 %patch11 -p1
+%patch12 -p1
+%patch13 -p1
+%patch14 -p1
+%patch15 -p1
+%patch16 -p1
+%patch17 -p1
 # The test in Patch 10 has been recently updated by upstream
 # and the test was disabled in the testuite run
 #   main.ssl_cipher     [ disabled ]  MDEV-17184 - Failures with OpenSSL 1.1.1
@@ -1281,6 +1300,10 @@ export MTR_BUILD_THREAD=$(( $(date +%s) % 1100 ))
 /usr/sbin/groupadd -g 27 -o -r mysql >/dev/null 2>&1 || :
 /usr/sbin/useradd -M -N -g mysql -o -r -d %{mysqluserhome} -s /sbin/nologin \
   -c "MySQL Server" -u 27 mysql >/dev/null 2>&1 || :
+if ! /usr/sbin/usermod -d %{mysqluserhome} mysql; then
+  echo "WARNING: CVE-2026-107814 remediation is incomplete: could not change the mysql account home to %{mysqluserhome}." >&2
+  echo "Stop MariaDB and all other processes running as mysql, then run /usr/sbin/usermod -d %{mysqluserhome} mysql and restart MariaDB." >&2
+fi
 
 %if %{with galera}
 %post server-galera
@@ -1659,6 +1682,15 @@ fi
 %endif
 
 %changelog
+* Fri Dec 11 2026 pmp <packager@ciq.com> - 3:10.5.22-1.2
+- Fix CVE-2026-107823
+- Fix CVE-2026-86047
+- Fix CVE-2026-97380
+- Fix CVE-2026-85746
+- Fix CVE-2026-107814
+- Fix CVE-2026-92262
+- Skip the main.timezone test, which fails with tzdata 2024b and later
+
 * Sun Dec 06 2026 pmp <packager@ciq.com> - 3:10.5.22-1.1
 - Fix CVE-2025-13699
 
